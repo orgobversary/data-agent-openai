@@ -1,0 +1,14 @@
+# Copy to sources.toml. Paths are relative to that config file.
+[[source]]
+id = "music-store"
+label = "Music store"
+engine = "sqlite"
+path = "./csv_insights_skill/assets/Chinook.db"
+tables = ["Track", "Album"]
+
+# [[source]]
+# id = "warehouse"
+# label = "Read-only warehouse"
+# engine = "postgres"
+# dsn_env = "DATA_AGENT_POSTGRES_DSN"
+# tables = ["public.orders"]

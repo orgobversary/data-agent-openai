@@ -1,0 +1,20 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.env
+.env.*
+!.env.example
+.data-agent/
+web/node_modules/
+web/dist/
+dist/
+
+# Original local research material. Public fixtures are explicitly copied into the package.
+/facet-data-agent.zip
+/facet-site.zip
+/data_analyst/
+/csv_insights_skill/
+/Actions in ChatKit  OpenAI API.md
+/Run ChatKit on your own server.md
+/sources.toml

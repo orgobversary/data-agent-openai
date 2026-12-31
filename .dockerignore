@@ -1,0 +1,15 @@
+**
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!THIRD_PARTY_NOTICES.md
+!src/
+!src/**
+!web/
+!web/package.json
+!web/package-lock.json
+!web/tsconfig.json
+!web/index.html
+!web/src/
+!web/src/**
