@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field, ValidationError
 from .chat import AnalystChat, ChatContext, ThreadStore
 from .config import make_runner, sources_path, state_path
 from .data import MAX_CSV_BYTES, DataError, Dataset, configured_sources, file_sources, import_csv
+from .desk import MAX_ARTIFACT_BYTES, Desk
 from .service import (
     MAX_HISTORY,
     MAX_QUESTION,
@@ -50,6 +51,7 @@ class AnalyzeRequest(BaseModel):
     dataset_id: str = Field(min_length=1, max_length=64)
     question: str = Field(min_length=1, max_length=MAX_QUESTION)
     history: list[Turn] = Field(default_factory=list, max_length=MAX_HISTORY)
+    runtime_id: str = Field(default="default", min_length=1, max_length=64)
 
 
 @dataclass
@@ -57,7 +59,7 @@ class Session:
     token: str
     last_used: float
     imports: dict[str, Dataset] = field(default_factory=dict)
-    chats: dict[str, AnalystChat] = field(default_factory=dict)
+    chats: dict[tuple[str, str], AnalystChat] = field(default_factory=dict)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
@@ -124,6 +126,8 @@ def create_app() -> FastAPI:
         }
     )
     chosen = Analyst(make_runner())
+    desk = None if hosted else Desk.from_env()
+    runtimes = {"default": chosen}
     scripted = Analyst(ScriptedRunner())
     domain_key = os.environ.get(
         "CHATKIT_DOMAIN_KEY", "domain_pk_localhost_dev" if not hosted else ""
@@ -207,7 +211,19 @@ def create_app() -> FastAPI:
             raise HTTPException(404, "Dataset not found.")
         return dataset
 
-    async def run(dataset: Dataset, question: str, history: list[Turn]) -> Analysis:
+    def require_desk() -> Desk:
+        if desk is None:
+            raise HTTPException(404, "Desk connections are available in the local app.")
+        return desk
+
+    async def run(
+        dataset: Dataset, question: str, history: list[Turn], runtime_id: str = "default"
+    ) -> Analysis:
+        if runtime_id != "default":
+            active = require_desk()
+            if runtime_id not in runtimes:
+                runtimes[runtime_id] = Analyst(active.runner(runtime_id))
+            return await runtimes[runtime_id].analyze(dataset, question, history)
         if not hosted or chosen.runner.mode == "scripted":
             return await chosen.analyze(dataset, question, history)
         if capacity.locked():
@@ -301,7 +317,7 @@ def create_app() -> FastAPI:
         session = session_for(request)
         async with session.lock:
             dataset = find_dataset(session, body.dataset_id)
-            result = await run(dataset, body.question, body.history)
+            result = await run(dataset, body.question, body.history, body.runtime_id)
         set_session_cookie(response, session)
         return result
 
@@ -317,6 +333,52 @@ def create_app() -> FastAPI:
         response = Response(status_code=204)
         response.delete_cookie(COOKIE, httponly=True, secure=hosted, samesite="strict")
         return response
+
+    @app.get("/api/v1/desk")
+    async def desk_settings():
+        return require_desk().describe()
+
+    @app.get("/api/v1/jobs")
+    async def desk_jobs():
+        return await asyncio.to_thread(require_desk().jobs)
+
+    @app.post("/api/v1/jobs", status_code=201)
+    async def launch_job(request: Request):
+        active = require_desk()
+        try:
+            body = json.loads(await _body(request, 2_048))
+            name = body["template"]
+            if not isinstance(name, str) or body.get("confirm") is not True:
+                raise ValueError
+        except (ValueError, KeyError, TypeError, UnicodeDecodeError) as exc:
+            raise HTTPException(422, "Choose a job template and confirm the launch.") from exc
+        return await asyncio.to_thread(active.start_job, name)
+
+    @app.get("/api/v1/jobs/{identifier}")
+    async def refresh_job(identifier: str):
+        return await asyncio.to_thread(require_desk().job, identifier)
+
+    @app.post("/api/v1/jobs/{identifier}/cancel")
+    async def cancel_job(identifier: str):
+        return await asyncio.to_thread(require_desk().job, identifier, cancel=True)
+
+    @app.get("/api/v1/artifacts/{store_id}")
+    async def list_artifacts(store_id: str):
+        active = require_desk()
+        return {"keys": await asyncio.to_thread(lambda: active.store(store_id).keys())}
+
+    @app.post("/api/v1/artifacts/{store_id}", status_code=201)
+    async def save_artifact(store_id: str, request: Request):
+        active = require_desk()
+        try:
+            analysis = Analysis.model_validate_json(await _body(request, MAX_ARTIFACT_BYTES))
+        except ValidationError as exc:
+            raise HTTPException(422, "Provide an analysis result to save.") from exc
+        return {"key": await asyncio.to_thread(active.save, store_id, analysis)}
+
+    @app.get("/api/v1/artifacts/{store_id}/{key}", response_model=Analysis)
+    async def load_artifact(store_id: str, key: str):
+        return await asyncio.to_thread(require_desk().artifact, store_id, key)
 
     @app.post("/chatkit")
     async def chatkit(request: Request):
@@ -350,12 +412,16 @@ def create_app() -> FastAPI:
                 raise HTTPException(400, "Invalid ChatKit message.")
             if supplied.get("attachments"):
                 raise HTTPException(400, "Use the CSV importer to add a data source.")
-        if name not in session.chats:
-            session.chats[name] = AnalystChat(ThreadStore())
-        server = session.chats[name]
+        runtime_id = request.headers.get("x-runtime-id", "default")
+        if runtime_id != "default" and runtime_id not in require_desk().runtimes:
+            raise DataError("Unknown runtime profile.")
+        context_key = (name, runtime_id)
+        if context_key not in session.chats:
+            session.chats[context_key] = AnalystChat(ThreadStore())
+        server = session.chats[context_key]
 
         async def analyze_message(question, history):
-            return await run(dataset, question, history)
+            return await run(dataset, question, history, runtime_id)
 
         context = ChatContext(analyze_message)
         try:

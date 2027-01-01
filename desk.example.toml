@@ -1,0 +1,42 @@
+[[runtime]]
+id = "offline"
+label = "Scripted walkthrough"
+adapter = "scripted"
+
+# [[runtime]]
+# id = "openai"
+# label = "OpenAI Agents SDK"
+# adapter = "openai-agents"
+# model = "my-enabled-model"
+# key_env = "OPENAI_API_KEY"
+
+# [[runtime]]
+# id = "local-model"
+# label = "Local model"
+# adapter = "chat-completions"
+# base_url = "http://127.0.0.1:11434/v1"
+# model = "my-tool-capable-model"
+# key_env = "OPTIONAL_ENDPOINT_KEY"
+
+# [compute]
+# namespace = "my-hugging-face-namespace"
+# token_env = "HF_TOKEN"
+#
+# [[job]]
+# id = "python-smoke"
+# label = "Python environment check"
+# image = "python:3.12-slim"
+# command = ["python", "--version"]
+# flavor = "cpu-basic"
+# timeout = 120
+
+# [[bucket]]
+# id = "research"
+# bucket = "my-hugging-face-namespace/private-artifacts"
+# token_env = "HF_TOKEN"
+
+# Optional mount on the job template above. Set read_only = false for an output bucket.
+# [[job.mounts]]
+# bucket = "research"
+# target = "/data"
+# read_only = true

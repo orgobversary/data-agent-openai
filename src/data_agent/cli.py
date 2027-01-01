@@ -9,7 +9,8 @@ from tempfile import TemporaryDirectory
 
 from .config import make_runner, sources_path, state_path
 from .data import MAX_CSV_BYTES, DataError, configured_sources, file_sources, import_csv
-from .service import Analyst, load_sample
+from .desk import MAX_ARTIFACT_BYTES, Desk
+from .service import Analysis, Analyst, load_sample
 
 
 def main() -> int:
@@ -22,6 +23,22 @@ def main() -> int:
     ask = commands.add_parser("ask", help="Run a question and print JSON evidence.")
     ask.add_argument("dataset")
     ask.add_argument("question")
+    ask.add_argument("--runtime", default="default")
+    desk_cli = commands.add_parser("desk", help="Manage runtimes, jobs and saved analyses.")
+    desk_commands = desk_cli.add_subparsers(dest="desk_command", required=True)
+    desk_commands.add_parser("connections", help="List available connections.")
+    desk_commands.add_parser("jobs", help="List this desk's saved job handles.")
+    start = desk_commands.add_parser("start-job", help="Launch a configured remote job.")
+    start.add_argument("template")
+    start.add_argument("--confirm", action="store_true", required=True)
+    for name in ("job-status", "cancel-job"):
+        desk_commands.add_parser(name).add_argument("id")
+    artifacts = desk_commands.add_parser("artifacts", help="List saved analyses.")
+    artifacts.add_argument("--store", default="local")
+    for name in ("save-analysis", "get-analysis"):
+        artifact = desk_commands.add_parser(name)
+        artifact.add_argument("file" if name == "save-analysis" else "key")
+        artifact.add_argument("--store", default="local")
     web = commands.add_parser("serve", help="Serve the local ChatKit UI and API.")
     web.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
@@ -29,6 +46,8 @@ def main() -> int:
     try:
         if args.command == "serve":
             return _serve(args.port)
+        if args.command == "desk":
+            return _desk_command(args)
 
         directory = state_path() / "imports"
         configured = configured_sources(sources_path())
@@ -63,7 +82,11 @@ def main() -> int:
             if args.dataset not in datasets:
                 raise DataError("Unknown dataset ID. Run data-agent datasets.")
             result = asyncio.run(
-                Analyst(make_runner()).analyze(datasets[args.dataset], args.question)
+                Analyst(
+                    make_runner()
+                    if args.runtime == "default"
+                    else Desk.from_env().runner(args.runtime)
+                ).analyze(datasets[args.dataset], args.question)
             )
             print(result.model_dump_json(indent=2))
             return 1 if result.status == "unavailable" else 0
@@ -73,6 +96,38 @@ def main() -> int:
     except OSError:
         print("The requested local file could not be read or written.", file=sys.stderr)
         return 2
+
+
+def _desk_command(args) -> int:
+    desk = Desk.from_env()
+    action = args.desk_command
+    if action == "connections":
+        result = desk.describe()
+    elif action == "jobs":
+        result = [job.model_dump(mode="json") for job in desk.jobs()]
+    elif action == "start-job":
+        result = desk.start_job(args.template).model_dump(mode="json")
+    elif action in {"job-status", "cancel-job"}:
+        result = desk.job(args.id, cancel=action == "cancel-job").model_dump(mode="json")
+    elif action == "artifacts":
+        result = desk.store(args.store).keys()
+    elif action == "get-analysis":
+        result = desk.artifact(args.store, args.key).model_dump(mode="json")
+    else:
+        if args.file == "-":
+            body = sys.stdin.buffer.read(MAX_ARTIFACT_BYTES + 1)
+        else:
+            with Path(args.file).open("rb") as source:
+                body = source.read(MAX_ARTIFACT_BYTES + 1)
+        if len(body) > MAX_ARTIFACT_BYTES:
+            raise DataError("The analysis is too large to save.")
+        try:
+            analysis = Analysis.model_validate_json(body)
+        except ValueError as exc:
+            raise DataError("Provide a JSON analysis result to save.") from exc
+        result = {"key": desk.save(args.store, analysis)}
+    print(json.dumps(result, indent=2))
+    return 0
 
 
 def _serve(port: int) -> int:

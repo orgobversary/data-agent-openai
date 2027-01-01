@@ -1,6 +1,6 @@
-# Data Agent
+# Data Agent Desk
 
-Ask questions about a CSV, SQLite database, or PostgreSQL source and inspect the query behind the answer. The same Python service powers a CLI, a versioned JSON API, and a small self-hosted ChatKit interface.
+Ask questions about a CSV, SQLite database, or PostgreSQL source and inspect the query behind the answer. Switch model runtimes, launch configured compute jobs, and save analyses from one desk. The same Python service powers its native browser UI, CLI, JSON API, and optional ChatKit interface.
 
 ## Quickstart
 
@@ -20,7 +20,7 @@ npm --prefix web run build
 uv run --locked --all-extras data-agent serve
 ```
 
-Open <http://127.0.0.1:8000>. Select a prompt, then expand **Query evidence** to inspect the calculation, rows, SQL, and bound values. The browser loads the ChatKit component from OpenAI's CDN. The CLI and JSON endpoint work without that component.
+Open <http://127.0.0.1:8000>. Select a prompt, then expand **Query evidence** to inspect the calculation, rows, SQL, and bound values. The native desk works without ChatKit. Turn on **Use ChatKit** to load its browser component from OpenAI's CDN.
 
 ## Use your own key and data
 
@@ -41,6 +41,17 @@ Live mode sends the question, recent conversation, allowed schema, and bounded q
 | PostgreSQL | Configure `engine = "postgres"`, `dsn_env = "DATA_AGENT_POSTGRES_DSN"`, and schema-qualified tables or views such as `public.orders`. Set the DSN in the environment or private env file. Use a role with SELECT on only the approved data. |
 
 Queries work within one table or view at a time, with filters, grouping, count, sum, average, minimum, and maximum. Use a view for a prepared join. CSV imports accept at most 10 MiB, 50,000 rows, and 32 uniquely named columns. Empty values become SQL NULL. Query evidence includes at most 30 rows per read.
+
+## Connect the desk
+
+Copy `desk.example.toml` to `desk.toml`, set `DATA_AGENT_DESK=./desk.toml`, and restart the app. The **Runtime** selector lets you choose a scripted runner, an OpenAI Agents SDK profile, a tool-capable OpenAI-compatible endpoint, or an installed Python runtime adapter. **Compute** launches operator-defined Hugging Face Jobs. **Artifacts** saves the latest analysis and its evidence locally or to a configured bucket.
+
+```sh
+DATA_AGENT_DESK=./desk.toml uv run --locked --all-extras data-agent desk connections
+DATA_AGENT_DESK=./desk.toml uv run --locked --all-extras data-agent ask sample 'What is the total quantity?' --runtime offline
+```
+
+The [desk connections guide](docs/desk.md) covers model, compute, bucket, CLI, and API setup.
 
 ## Build on the agent
 
